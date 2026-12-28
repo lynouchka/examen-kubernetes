@@ -2,7 +2,7 @@
 
 L'application (backend FastAPI, frontend React, Dockerfiles, script d'initialisation) est fournie avec l'énoncé. Ce rapport porte sur son déploiement.
 
-## Architecture (état à la fin de la phase 1)
+## Architecture (état à la fin de la phase 2)
 
 ```
 navigateur ── port-forward ──┐
@@ -14,6 +14,10 @@ navigateur ── port-forward ──┐
                              pod FastAPI ──► API Kubernetes (création de pods)
                                    │
   namespace db           Service postgres:5432 ── pod PostgreSQL ── PVC 1 Gi
+
+  namespace monitoring   Prometheus ── relève /metrics du backend ──► Alertmanager
+                             ▲
+                          Grafana
 ```
 
 ## Environnement
@@ -38,6 +42,12 @@ kubectl rollout status deploy/backend -n todolist
 POD=$(kubectl get pod -n todolist -l app=backend -o jsonpath='{.items[0].metadata.name}')
 kubectl cp resources/init_db.py "$POD":/tmp/init_db.py -n todolist
 kubectl exec "$POD" -n todolist -- python3 /tmp/init_db.py
+
+# Phase 2 : observabilité
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack --version 96.11.1 --namespace monitoring --create-namespace
+kubectl apply -f manifests/monitoring/servicemonitor.yaml -f manifests/monitoring/prometheusrule.yaml
+# puis importer manifests/monitoring/grafana-dashboard.json dans Grafana
 
 kubectl port-forward svc/frontend 8080:80 -n todolist   # http://localhost:8080
 ```
@@ -67,6 +77,8 @@ ServiceAccount `todolist-sa`, lié à un Role qui n'autorise que `create` sur le
 - `livenessProbe` sur `/health` : redémarre le conteneur s'il ne répond plus.
 - `readinessProbe` sur `/ready` : retire le pod du Service tant que la base est injoignable, sans le redémarrer.
 
+Pendant un test de coupure de la base, le backend a tout de même été redémarré par la liveness probe : `/health` ne répondait plus. Explication probable : la connexion à la base est synchrone et sans délai maximal, et une tentative bloquée fige le serveur. L'ajout de `PGCONNECT_TIMEOUT=2` dans la ConfigMap (inférieur au délai de 3 s des probes) a corrigé le comportement, sans modifier le code : aucun redémarrage lors d'une coupure de 150 s.
+
 Conséquence : sans base de données, `/ready` renvoie 503 sur le pod, mais un appel passant par le frontend reçoit 502, car le Service n'a plus aucun pod prêt.
 
 ### Ressources
@@ -82,10 +94,32 @@ Les valeurs du backend et du frontend sont celles de l'énoncé.
 ### Images
 Chargées avec `minikube image load`, sans registry. `imagePullPolicy: IfNotPresent` est nécessaire : avec le tag `latest`, Kubernetes tenterait sinon de télécharger l'image.
 
+## Phase 2 — Observabilité
+
+### Installation
+`kube-prometheus-stack` (chart 96.11.1) dans le namespace `monitoring` : Prometheus, Grafana, Alertmanager, Prometheus Operator, kube-state-metrics et node-exporter.
+
+### CRD du Prometheus Operator utilisées
+- **ServiceMonitor** : décrit quel Service scraper. Il sélectionne le Service `backend` (label `app: backend`), port `http`, chemin `/metrics`, toutes les 15 s, et ajoute les labels `pod_name` et `namespace` par relabeling.
+- **PrometheusRule** : décrit les règles d'alerte.
+
+Les deux portent le label `release: prometheus`, exigé par les sélecteurs de Prometheus (`serviceMonitorSelector` et `ruleSelector`).
+
+### Alertes
+Les cinq règles de l'énoncé, avec une correction sur `BackendNotReady`. L'expression d'origine, `up == 1 and rate(...503...) > 0`, ne renvoie jamais de résultat : `and` exige des labels identiques des deux côtés, or la seconde mesure porte en plus `method`, `route` et `status`. Elle est remplacée par `and on (pod)`. Vérification pendant une coupure de la base : 0 résultat avec l'expression d'origine, 1 avec la correction.
+
+Deux limites observées dans le manifest fourni, laissées en l'état :
+- `HighErrorRate` multiplie le ratio par 100 puis applique `humanizePercentage`, qui multiplie à nouveau : le pourcentage affiché dans la description serait 100 fois trop grand.
+- `BackendDown` se déclenche aussi quand le Deployment est mis à 0 réplica, grâce à `absent()`.
+
+### Dashboard Grafana
+Importé depuis `resources/dashboard.json`, puis exporté dans `manifests/monitoring/grafana-dashboard.json`. Le trafic de test comprend des appels à `/api/error` pour alimenter le panneau des erreurs 500.
+
 ## Limites liées à Minikube
 - Un seul nœud : pas de haute disponibilité.
 - Le stockage (`hostPath`) est local au nœud et disparaît avec le cluster.
 - Les images doivent être chargées à la main dans le cluster.
+- Prometheus signale des cibles injoignables (etcd, scheduler, controller-manager) : ces composants n'exposent par défaut leurs métriques que sur l'adresse locale du nœud.
 
 ## Validation
 
@@ -94,3 +128,7 @@ Chargées avec `minikube image load`, sans registry. `imagePullPolicy: IfNotPres
 | `/ready` renvoie 503 sans base de données | `captures/phase1-ready-503.png` |
 | Création d'un pod de test (RBAC) | `captures/phase1-pod-de-test.png` |
 | Persistance des données | les éléments sont toujours présents après suppression du pod PostgreSQL |
+| ServiceMonitor découvert par Prometheus | `captures/phase2-servicemonitor.png` |
+| Métriques du backend dans Prometheus | `captures/phase2-metriques.png` |
+| Alertes déclenchées | `captures/phase2-alerte-backenddown.png`, `captures/phase2-alerte-backendnotready.png` |
+| Dashboard Grafana | `captures/phase2-grafana-dashboard.png` |

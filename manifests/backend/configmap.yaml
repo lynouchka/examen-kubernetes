@@ -14,3 +14,6 @@ data:
   # Toutes les valeurs d'une ConfigMap sont du texte, d'où les guillemets
   DB_PORT: "5432"
   DB_NAME: "tpkubernetes"
+  # Abandonner une connexion à la base après 2 s (moins que le délai des probes, 3 s).
+  # Sans cela, une tentative bloquée fige le backend et la liveness le redémarre.
+  PGCONNECT_TIMEOUT: "2"

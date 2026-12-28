@@ -1,0 +1,21 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend
+  namespace: todolist
+  labels:
+    app: backend
+    release: prometheus      # sans ce label, Prometheus ignore le ServiceMonitor
+spec:
+  selector:
+    matchLabels:
+      app: backend           # label du Service (pas des pods)
+  endpoints:
+    - port: http             # nom du port dans le Service
+      path: /metrics
+      interval: 15s
+      relabelings:           # ajoute des labels à chaque mesure relevée
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: pod_name
+        - sourceLabels: [__meta_kubernetes_namespace]
+          targetLabel: namespace
