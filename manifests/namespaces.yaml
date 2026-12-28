@@ -1,0 +1,10 @@
+# Deux compartiments : l'application d'un côté, la base de données de l'autre
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: todolist
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: db

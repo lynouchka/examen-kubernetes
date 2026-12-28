@@ -1,0 +1,16 @@
+# Configuration non sensible du backend
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: todolist
+  labels:
+    app: backend
+data:
+  APP_NAME: "tp-kubernetes-backend"
+  APP_VERSION: "1.0.0"
+  # FQDN : <service>.<namespace>.svc.cluster.local
+  DB_HOST: "postgres.db.svc.cluster.local"
+  # Toutes les valeurs d'une ConfigMap sont du texte, d'où les guillemets
+  DB_PORT: "5432"
+  DB_NAME: "tpkubernetes"

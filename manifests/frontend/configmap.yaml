@@ -1,0 +1,13 @@
+# Configuration non sensible du frontend
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: todolist
+  labels:
+    app: frontend
+data:
+  # Demandé par l'énoncé, mais sans effet ici : Vite lit cette variable au build
+  VITE_API_BASE_URL: ""
+  # Adresse vers laquelle Nginx relaie les appels à l'API
+  BACKEND_URL: "http://backend:8000"
