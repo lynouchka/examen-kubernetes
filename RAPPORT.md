@@ -115,6 +115,27 @@ Deux limites observées dans le manifest fourni, laissées en l'état :
 ### Dashboard Grafana
 Importé depuis `resources/dashboard.json`, puis exporté dans `manifests/monitoring/grafana-dashboard.json`. Le trafic de test comprend des appels à `/api/error` pour alimenter le panneau des erreurs 500.
 
+## Phase 3 — Vault (identifiants dynamiques)
+
+Vault (chart 0.35.0) est installé dans le namespace `vault` en mode dev, comme demandé. L'injecteur d'agents, inutilisé ici, est désactivé.
+
+```bash
+helm repo add hashicorp https://helm.releases.hashicorp.com
+helm install vault hashicorp/vault --version 0.35.0 -n vault --create-namespace --set server.dev.enabled=true --set injector.enabled=false
+./manifests/vault/configure-vault.sh
+```
+
+- **Database Secrets Engine** : connexion `tpkubernetes` vers `postgres.db.svc.cluster.local`, avec `sslmode=disable` (le PostgreSQL du cluster n'a pas de TLS). Pas de rotation du compte utilisé par Vault, car le backend s'en sert aussi.
+- **Rôle `ro`** : TTL 1 h, maximum 24 h, lecture seule.
+- **Test** avec un pod `alpine/psql` : `SELECT` réussit, `INSERT` et `DELETE` échouent avec `permission denied`.
+
+### Correction des instructions de révocation
+Avec les seules instructions de l'énoncé, `DROP ROLE` échoue (`role cannot be dropped because some objects depend on it`) : les privilèges par défaut accordés à la création référencent encore le rôle. L'instruction `ALTER DEFAULT PRIVILEGES ... REVOKE` a été ajoutée en tête de la révocation. Après révocation, aucun rôle temporaire ne reste dans PostgreSQL.
+
+### Limites
+- Le mode dev garde tout en mémoire : après un redémarrage du pod Vault, la configuration est à rejouer avec le script. Le token `root` et l'absence de TLS ne conviennent pas à la production.
+- Le backend utilise toujours le compte statique : le rôle `ro` ne permettrait pas d'écrire.
+
 ## Limites liées à Minikube
 - Un seul nœud : pas de haute disponibilité.
 - Le stockage (`hostPath`) est local au nœud et disparaît avec le cluster.
@@ -132,3 +153,5 @@ Importé depuis `resources/dashboard.json`, puis exporté dans `manifests/monito
 | Métriques du backend dans Prometheus | `captures/phase2-metriques.png` |
 | Alertes déclenchées | `captures/phase2-alerte-backenddown.png`, `captures/phase2-alerte-backendnotready.png` |
 | Dashboard Grafana | `captures/phase2-grafana-dashboard.png` |
+| Vault : secrets engine, rôle, identifiants générés | `captures/phase3-vault-*.png` |
+| Connexion avec identifiants dynamiques, écritures refusées | `captures/phase3-vault-credentials-psql.txt` |
