@@ -2,10 +2,10 @@
 
 L'application (backend FastAPI, frontend React, Dockerfiles, script d'initialisation) est fournie avec l'énoncé. Ce rapport porte sur son déploiement.
 
-## Architecture (état à la fin de la phase 2)
+## Architecture (vue d'ensemble de l'application)
 
 ```
-navigateur ── port-forward ──┐
+navigateur ── HTTPS ── Ingress nginx ──┐
                              ▼
   namespace todolist     Service frontend:80 ── pod Nginx
                                                    │  /api, /health, /ready
@@ -136,6 +136,28 @@ Avec les seules instructions de l'énoncé, `DROP ROLE` échoue (`role cannot be
 - Le mode dev garde tout en mémoire : après un redémarrage du pod Vault, la configuration est à rejouer avec le script. Le token `root` et l'absence de TLS ne conviennent pas à la production.
 - Le backend utilise toujours le compte statique : le rôle `ro` ne permettrait pas d'écrire.
 
+## Phase 4 — Ingress et HTTPS
+
+```bash
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager --version v1.22.0 -n cert-manager --create-namespace --set crds.enabled=true
+minikube -p examen addons enable ingress
+kubectl apply -f manifests/cert-manager/ -f manifests/ingress/
+kubectl patch svc ingress-nginx-controller -n ingress-nginx -p '{"spec":{"type":"LoadBalancer"}}'
+sudo -E minikube tunnel -p examen        # terminal séparé, puis https://app.localhost
+```
+
+### CRD de cert-manager
+- **Issuer** (`selfsigned-issuer`) : la source des certificats, limitée au namespace. Un `ClusterIssuer` vaudrait pour tout le cluster.
+- **Certificate** (`app-localhost-tls`) : le certificat voulu (domaine, durée 90 jours, renouvellement 15 jours avant la fin). cert-manager produit le Secret TLS du même nom.
+- **CertificateRequest** : demande interne créée automatiquement par cert-manager.
+- **Order** et **Challenge** : utilisées uniquement avec un émetteur ACME (Let's Encrypt), donc pas ici.
+
+### Ingress
+Contrôleur `ingress-nginx` fourni par l'addon Minikube, `ingressClassName: nginx`, TLS avec `app-localhost-tls`, routage `/api` vers le backend (8000) et `/` vers le frontend (80). `/health`, `/ready` et `/version` passent par le frontend, dont Nginx les relaie au backend.
+
+Le certificat étant auto-signé, le navigateur affiche un avertissement. En production : un `ClusterIssuer` ACME.
+
 ## Limites liées à Minikube
 - Un seul nœud : pas de haute disponibilité.
 - Le stockage (`hostPath`) est local au nœud et disparaît avec le cluster.
@@ -155,3 +177,4 @@ Avec les seules instructions de l'énoncé, `DROP ROLE` échoue (`role cannot be
 | Dashboard Grafana | `captures/phase2-grafana-dashboard.png` |
 | Vault : secrets engine, rôle, identifiants générés | `captures/phase3-vault-*.png` |
 | Connexion avec identifiants dynamiques, écritures refusées | `captures/phase3-vault-credentials-psql.txt` |
+| HTTPS, certificat, Ingress et routage | `captures/phase4-https.txt`, `captures/phase4-application-https.png` |
