@@ -1,0 +1,32 @@
+# L'identité de l'application dans le cluster
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: todolist-sa
+  namespace: todolist
+---
+# Une liste de permissions, valable uniquement dans le namespace todolist
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pod-creator
+  namespace: todolist
+rules:
+  - apiGroups: [""]        # "" = l'API de base (pods, services, secrets...)
+    resources: ["pods"]
+    verbs: ["create"]      # créer seulement : ni lire, ni supprimer
+---
+# Le lien entre l'identité et les permissions
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: todolist-sa-pod-creator
+  namespace: todolist
+subjects:
+  - kind: ServiceAccount
+    name: todolist-sa
+    namespace: todolist
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pod-creator
