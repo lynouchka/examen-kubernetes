@@ -18,6 +18,10 @@ navigateur ── HTTPS ── Ingress nginx ──┐
   namespace monitoring   Prometheus ── relève /metrics du backend ──► Alertmanager
                              ▲
                           Grafana
+
+  namespace vault        Vault ── comptes PostgreSQL temporaires en lecture seule
+  namespace logging      Fluent Bit ──► OpenSearch ──► OpenSearch Dashboards
+  namespace cert-manager cert-manager ── Secret TLS de l'Ingress
 ```
 
 ## Environnement
@@ -158,6 +162,31 @@ Contrôleur `ingress-nginx` fourni par l'addon Minikube, `ingressClassName: ngin
 
 Le certificat étant auto-signé, le navigateur affiche un avertissement. En production : un `ClusterIssuer` ACME.
 
+## Phase 5 — Collecte des logs
+
+```bash
+helm repo add opensearch https://opensearch-project.github.io/helm-charts
+helm repo add fluent https://fluent.github.io/helm-charts
+helm install opensearch opensearch/opensearch --version 3.11.0 -n logging --create-namespace -f resources/values-opensearch.yaml
+helm install opensearch-dashboards opensearch/opensearch-dashboards --version 3.10.0 -n logging -f resources/values-opensearch-dashboards.yaml
+kubectl apply -f manifests/logging/custom-parsers.yaml
+helm install fluent-bit fluent/fluent-bit --version 0.59.1 -n logging -f manifests/logging/values-fluentbit.yaml
+kubectl port-forward -n logging svc/opensearch-dashboards 5601:5601
+# puis créer l'index pattern todolist* avec le champ de temps @timestamp
+```
+
+- **Fluent Bit** (DaemonSet, un pod par nœud) lit les fichiers de logs des conteneurs, ne garde que le namespace `todolist`, sépare backend et frontend, les analyse avec un parser propre à chacun et les envoie à OpenSearch.
+- **OpenSearch** (un nœud) les indexe par jour : `todolist-AAAA.MM.JJ`. L'index reste `yellow`, car sa réplique ne peut pas être placée sur un second nœud.
+- **OpenSearch Dashboards** permet la recherche et le filtrage par namespace et par pod.
+
+La sécurité d'OpenSearch est désactivée par les fichiers de valeurs fournis : acceptable pour un TP, pas en production.
+
+### Adaptations par rapport au fichier Fluent Bit fourni (`manifests/logging/values-fluentbit.yaml`)
+- Ajout de `multiline.parser cri` : le cluster utilise containerd, dont le format de log diffère de celui de Docker.
+- Date rendue facultative dans le parser `uvicorn_access` : les logs d'accès d'Uvicorn n'en contiennent pas, l'expression d'origine ne pouvait pas correspondre.
+- Chemin absolu pour `parsers.conf`.
+- ConfigMap des parsers déclarée dans un manifest séparé (`custom-parsers.yaml`), à la place de `extraConfigMaps`.
+
 ## Limites liées à Minikube
 - Un seul nœud : pas de haute disponibilité.
 - Le stockage (`hostPath`) est local au nœud et disparaît avec le cluster.
@@ -178,3 +207,5 @@ Le certificat étant auto-signé, le navigateur affiche un avertissement. En pro
 | Vault : secrets engine, rôle, identifiants générés | `captures/phase3-vault-*.png` |
 | Connexion avec identifiants dynamiques, écritures refusées | `captures/phase3-vault-credentials-psql.txt` |
 | HTTPS, certificat, Ingress et routage | `captures/phase4-https.txt`, `captures/phase4-application-https.png` |
+| Logs du backend et du frontend, filtrage par pod | `captures/phase5-logs-*.png` |
+| Index pattern `todolist*` | `captures/phase5-index-pattern.png` |
